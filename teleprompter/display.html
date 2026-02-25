@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Teleprompter</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #000;
+      color: #fff;
+      font-family: Georgia, 'Times New Roman', serif;
+      overflow-x: hidden;
+      overflow-y: scroll;
+      cursor: none;
+    }
+
+    /* Progress bar along top */
+    #progress {
+      position: fixed;
+      top: 0; left: 0;
+      height: 4px;
+      width: 0%;
+      background: #4caf50;
+      z-index: 100;
+      transition: width 0.4s ease;
+    }
+
+    /* HUD */
+    #hud {
+      position: fixed;
+      top: 14px; right: 18px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      z-index: 100;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+    body:hover #hud { opacity: 1; }
+
+    #hud button {
+      padding: 7px 16px;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #listenBtn { background: #4caf50; color: #000; }
+    #listenBtn.active { background: #e53935; color: #fff; }
+    #restartBtn { background: #333; color: #fff; }
+
+    #micStatus {
+      font-size: 12px;
+      color: #555;
+      font-family: monospace;
+    }
+    #micStatus.on { color: #4caf50; }
+
+    /* Script content */
+    #content {
+      padding: 50vh 12vw;
+      line-height: 1.75;
+    }
+
+    .word {
+      display: inline;
+      transition: color 0.15s;
+    }
+
+    /* Current word being spoken */
+    .word.current {
+      color: #4caf50;
+      font-weight: bold;
+    }
+
+    /* Already spoken — dim */
+    .word.spoken {
+      color: #333;
+    }
+
+    /* Empty state */
+    #empty {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 16px;
+      color: #444;
+    }
+    #empty a {
+      color: #4caf50;
+      text-decoration: none;
+      font-size: 1.1rem;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="progress"></div>
+
+  <div id="hud">
+    <span id="micStatus">mic off</span>
+    <button id="restartBtn" onclick="restart()">↺ Restart</button>
+    <button id="listenBtn" onclick="toggleListen()">🎤 Start</button>
+  </div>
+
+  <div id="content"></div>
+
+  <div id="empty" style="display:none">
+    <p>No script found.</p>
+    <a href="index.html">← Go back and paste your script</a>
+  </div>
+
+  <script>
+    // ── Load settings ────────────────────────────────────────────────────────
+    const rawText  = localStorage.getItem('tp_text') || '';
+    const fontSize = parseInt(localStorage.getItem('tp_fontSize') || '60');
+
+    const content  = document.getElementById('content');
+    content.style.fontSize = fontSize + 'px';
+
+    if (!rawText) {
+      document.getElementById('empty').style.display = 'flex';
+      document.getElementById('content').style.display = 'none';
+    }
+
+    // ── Build word spans ─────────────────────────────────────────────────────
+    const words   = rawText.split(/(\s+)/).filter(Boolean); // keeps whitespace tokens
+    const wordEls = [];  // only actual-word elements
+    const wordTokens = []; // the text for each word (no-space tokens)
+
+    words.forEach(token => {
+      if (/^\s+$/.test(token)) {
+        content.appendChild(document.createTextNode(token));
+      } else {
+        const span = document.createElement('span');
+        span.className = 'word';
+        span.textContent = token;
+        content.appendChild(span);
+        wordEls.push(span);
+        wordTokens.push(token);
+      }
+    });
+
+    // ── State ────────────────────────────────────────────────────────────────
+    let cursor = 0; // index into wordEls / wordTokens
+
+    function normalize(w) {
+      return w.toLowerCase().replace(/[^a-z0-9']/g, '');
+    }
+
+    function scrollToCursor() {
+      if (!wordEls.length) return;
+
+      // Update visual classes
+      wordEls.forEach((el, i) => {
+        if (i < cursor)       el.className = 'word spoken';
+        else if (i === cursor) el.className = 'word current';
+        else                   el.className = 'word';
+      });
+
+      // Scroll so current word is ~1/3 from top
+      const el = wordEls[cursor];
+      const rect = el.getBoundingClientRect();
+      const target = window.innerHeight * 0.33;
+      window.scrollBy({ top: rect.top - target, behavior: 'smooth' });
+
+      // Progress bar
+      document.getElementById('progress').style.width =
+        ((cursor / Math.max(wordEls.length - 1, 1)) * 100) + '%';
+    }
+
+    function restart() {
+      cursor = 0;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollToCursor();
+    }
+
+    // ── Speech Recognition ───────────────────────────────────────────────────
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition  = null;
+    let listening    = false;
+    let restartTimer = null;
+
+    // Buffer of recently spoken words from interim results
+    let spokenBuffer = [];
+
+    function findAdvance(spoken) {
+      // From cursor, look ahead up to 40 words for the best matching run
+      const look = Math.min(cursor + 40, wordTokens.length);
+      let bestIdx = cursor;
+      let bestScore = 0;
+
+      for (let start = cursor; start < look; start++) {
+        let score = 0;
+        for (let j = 0; j < spoken.length && start + j < wordTokens.length; j++) {
+          if (normalize(spoken[j]) === normalize(wordTokens[start + j])) score++;
+          else break;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx   = start + score - 1;
+        }
+      }
+      return bestScore > 0 ? bestIdx : cursor;
+    }
+
+    function startRecognition() {
+      if (!SR) {
+        alert('Speech recognition not supported in this browser. Please use Chrome.');
+        return;
+      }
+
+      recognition = new SR();
+      recognition.continuous      = true;
+      recognition.interimResults  = true;
+      recognition.lang            = 'en-US';
+      recognition.maxAlternatives = 1;
+
+      recognition.onresult = (e) => {
+        // Collect all result segments from this event
+        let transcript = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          transcript += e.results[i][0].transcript;
+        }
+
+        const spoken = transcript.trim().split(/\s+/).filter(Boolean);
+        if (!spoken.length) return;
+
+        const newCursor = findAdvance(spoken);
+        if (newCursor > cursor) {
+          cursor = newCursor;
+          scrollToCursor();
+        }
+      };
+
+      recognition.onerror = (e) => {
+        if (e.error === 'no-speech') return; // benign
+        setMicStatus('err: ' + e.error, false);
+      };
+
+      recognition.onend = () => {
+        if (listening) {
+          // Auto-restart after brief pause (browser stops after silence)
+          clearTimeout(restartTimer);
+          restartTimer = setTimeout(() => {
+            if (listening) recognition.start();
+          }, 300);
+        }
+      };
+
+      recognition.start();
+    }
+
+    function setMicStatus(text, on) {
+      const el = document.getElementById('micStatus');
+      el.textContent = text;
+      el.className   = on ? 'on' : '';
+    }
+
+    function toggleListen() {
+      if (listening) {
+        listening = false;
+        clearTimeout(restartTimer);
+        if (recognition) recognition.stop();
+        document.getElementById('listenBtn').textContent = '🎤 Start';
+        document.getElementById('listenBtn').classList.remove('active');
+        setMicStatus('mic off', false);
+      } else {
+        listening = true;
+        startRecognition();
+        document.getElementById('listenBtn').textContent = '⏹ Stop';
+        document.getElementById('listenBtn').classList.add('active');
+        setMicStatus('listening…', true);
+      }
+    }
+
+    // ── Keyboard shortcuts ───────────────────────────────────────────────────
+    document.addEventListener('keydown', (e) => {
+      if (e.key === ' ' || e.key === 'Spacebar') {
+        e.preventDefault();
+        toggleListen();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+        cursor = Math.min(cursor + 1, wordEls.length - 1);
+        scrollToCursor();
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+        cursor = Math.max(cursor - 1, 0);
+        scrollToCursor();
+      } else if (e.key === 'r' || e.key === 'R') {
+        restart();
+      }
+    });
+
+    // ── Init ─────────────────────────────────────────────────────────────────
+    if (rawText) scrollToCursor();
+  </script>
+</body>
+</html>

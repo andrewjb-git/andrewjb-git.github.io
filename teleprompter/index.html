@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Teleprompter</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #111;
+      color: #eee;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 40px 20px;
+    }
+    h1 { font-size: 2rem; margin-bottom: 8px; letter-spacing: -0.5px; }
+    p.sub { color: #888; margin-bottom: 24px; font-size: 0.95rem; }
+    textarea {
+      width: 100%;
+      max-width: 700px;
+      height: 280px;
+      font-size: 16px;
+      line-height: 1.6;
+      padding: 16px;
+      background: #1e1e1e;
+      color: #eee;
+      border: 1px solid #333;
+      border-radius: 10px;
+      resize: vertical;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    textarea:focus { border-color: #4caf50; }
+    .controls {
+      display: flex;
+      gap: 24px;
+      align-items: center;
+      margin-top: 20px;
+      flex-wrap: wrap;
+      max-width: 700px;
+      width: 100%;
+    }
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    label { font-size: 0.8rem; color: #888; text-transform: uppercase; letter-spacing: 0.5px; }
+    input[type=range] {
+      width: 130px;
+      accent-color: #4caf50;
+    }
+    .range-val { font-size: 0.85rem; color: #ccc; }
+    button#launch {
+      padding: 14px 32px;
+      font-size: 1.1rem;
+      font-weight: 600;
+      background: #4caf50;
+      color: #000;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      margin-left: auto;
+      transition: background 0.2s, transform 0.1s;
+    }
+    button#launch:hover { background: #43a047; }
+    button#launch:active { transform: scale(0.97); }
+    .hint {
+      margin-top: 20px;
+      color: #555;
+      font-size: 0.82rem;
+      max-width: 700px;
+      width: 100%;
+    }
+    .hint kbd {
+      background: #2a2a2a;
+      border: 1px solid #444;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 0.8rem;
+      color: #aaa;
+    }
+  </style>
+</head>
+<body>
+  <h1>Teleprompter</h1>
+  <p class="sub">Paste your script, then launch — it opens in a separate window.</p>
+
+  <textarea id="script" placeholder="Paste your script here..."></textarea>
+
+  <div class="controls">
+    <div class="control-group">
+      <label>Font size</label>
+      <input type="range" id="fontSize" min="28" max="100" value="60"
+             oninput="document.getElementById('fsVal').textContent = this.value + 'px'">
+      <span class="range-val" id="fsVal">60px</span>
+    </div>
+    <div class="control-group">
+      <label>Scroll speed</label>
+      <input type="range" id="speed" min="1" max="10" value="5"
+             oninput="document.getElementById('spVal').textContent = this.value">
+      <span class="range-val" id="spVal">5</span>
+    </div>
+    <button id="launch" onclick="launch()">Launch Teleprompter ↗</button>
+  </div>
+
+  <div class="hint">
+    In the teleprompter window: <kbd>Space</kbd> start/stop listening &nbsp;
+    <kbd>↑</kbd><kbd>↓</kbd> manual scroll &nbsp; <kbd>R</kbd> restart from top
+  </div>
+
+  <script>
+    function launch() {
+      const text = document.getElementById('script').value.trim();
+      if (!text) {
+        alert('Please paste some text first.');
+        return;
+      }
+      localStorage.setItem('tp_text', text);
+      localStorage.setItem('tp_fontSize', document.getElementById('fontSize').value);
+      localStorage.setItem('tp_speed', document.getElementById('speed').value);
+
+      const w = screen.availWidth;
+      const h = screen.availHeight;
+      // Open on second screen if available, otherwise large popup
+      window.open(
+        'display.html',
+        'Teleprompter',
+        `width=${w},height=${h},left=${w},top=0`
+      );
+    }
+  </script>
+</body>
+</html>
